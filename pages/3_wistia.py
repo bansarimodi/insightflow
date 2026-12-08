@@ -508,94 +508,84 @@ if not valid_daily.empty:
             "as zero activity."
         )
 
-        if not daily_changes.empty:
+        metrics = {
+            "play_count_change": "New Plays",
+            "load_count_change": "New Loads",
+            "hours_watched_change": "Additional Watch Hours"
+        }
 
-            daily_changes = (
-                daily_changes.groupby(
-                    ["snapshot_date", "channel"],
-                    as_index=False
-                )[
-                    [
-                        "play_count_change",
-                        "load_count_change",
-                        "hours_watched_change"
-                    ]
-                ].sum(min_count=1)
+        for column in metrics:
+            daily_changes[column] = pd.to_numeric(
+                daily_changes[column], errors="coerce"
             )
 
+        daily_changes = daily_changes.groupby(
+            ["snapshot_date", "channel"], as_index=False
+        )[list(metrics)].sum(min_count=1)
+
+        cols = st.columns(3)
+        for col, (field, label) in zip(cols, metrics.items()):
+            total = daily_changes[field].sum(min_count=1)
+            col.metric(label, decimal(total) if field ==
+                       "hours_watched_change" else number(total))
+
+        st.caption(
+            "Totals cover observed valid snapshot changes only, "
+            "not necessarily every day in the selected period."
+        )
+
+        def daily_chart(field, heading):
             with st.container(border=True):
+                st.subheader(heading)
+                observed = daily_changes.dropna(subset=[field])
+                if observed.empty:
+                    st.info("No valid observations for this metric in the selected period.")
+                    return
+                if observed[field].eq(0).all():
+                    st.info("All available daily changes are zero for this metric.")
 
-                st.subheader("Daily Video Plays")
-
-                fig = px.bar(
-                    daily_changes,
-                    x="snapshot_date",
-                    y="play_count_change",
-                    color="channel",
-                    barmode="group",
-                    color_discrete_sequence=COLORS,
-                    labels={
-                        "snapshot_date": "Date",
-                        "play_count_change": "New Plays",
-                        "channel": "Channel"
-                    }
+                # Reindex to leave missing dates as gaps, never as zero.
+                dates = pd.date_range(start_date, end_date, freq="D")
+                index = pd.MultiIndex.from_product(
+                    [dates, selected_channels],
+                    names=["snapshot_date", "channel"]
                 )
-
+                chart_data = daily_changes.set_index(
+                    ["snapshot_date", "channel"]
+                ).reindex(index).reset_index()
+                fig = px.line(
+                    chart_data, x="snapshot_date", y=field,
+                    color="channel", markers=True,
+                    color_discrete_sequence=COLORS,
+                    labels={"snapshot_date": "Date", field: metrics[field],
+                            "channel": "Channel"}
+                )
+                fig.update_traces(connectgaps=False, marker=dict(size=9))
                 show_chart(fig)
 
-            left, right = st.columns(2)
+        daily_chart("play_count_change", "Daily Video Plays")
+        left, right = st.columns(2)
+        with left:
+            daily_chart("load_count_change", "Daily Video Loads")
+        with right:
+            daily_chart("hours_watched_change", "Daily Watch Hours")
 
-            with left:
-
-                with st.container(border=True):
-
-                    st.subheader("Daily Video Loads")
-
-                    fig = px.bar(
-                        daily_changes,
-                        x="snapshot_date",
-                        y="load_count_change",
-                        color="channel",
-                        barmode="group",
-                        color_discrete_sequence=COLORS,
-                        labels={
-                            "snapshot_date": "Date",
-                            "load_count_change": "New Loads",
-                            "channel": "Channel"
-                        }
-                    )
-
-                    show_chart(fig)
-
-            with right:
-
-                with st.container(border=True):
-
-                    st.subheader("Daily Watch Hours")
-
-                    fig = px.bar(
-                        daily_changes,
-                        x="snapshot_date",
-                        y="hours_watched_change",
-                        color="channel",
-                        barmode="group",
-                        color_discrete_sequence=COLORS,
-                        labels={
-                            "snapshot_date": "Date",
-                            "hours_watched_change":
-                                "Additional Watch Hours",
-                            "channel": "Channel"
-                        }
-                    )
-
-                    show_chart(fig)
-
-        else:
-
-            st.info(
-                "No valid daily snapshot changes "
-                "for the selected period."
-            )
+        with st.container(border=True):
+            st.subheader("Cumulative Video Plays")
+            st.caption("Lifetime play counts at each available snapshot, not new daily plays.")
+            cumulative = filtered_daily.dropna(subset=["play_count"]).copy()
+            if cumulative.empty:
+                st.info("No cumulative play counts available for this selection.")
+            else:
+                fig = px.line(
+                    cumulative.sort_values("snapshot_date"),
+                    x="snapshot_date", y="play_count", color="channel",
+                    line_group="media_id", hover_name="title", markers=True,
+                    color_discrete_sequence=COLORS,
+                    labels={"snapshot_date": "Date", "play_count": "Lifetime Plays",
+                            "channel": "Channel"}
+                )
+                show_chart(fig)
 
         with st.expander("View Snapshot History"):
 
@@ -606,7 +596,10 @@ if not valid_daily.empty:
                 "load_count",
                 "play_count",
                 "hours_watched",
+                "previous_snapshot_date",
+                "previous_play_count",
                 "days_between_snapshots",
+                "counter_decreased",
                 "play_count_change",
                 "load_count_change",
                 "hours_watched_change"
